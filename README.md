@@ -147,10 +147,26 @@ The repository is a **Turborepo** monorepo managed with **pnpm** workspaces.
 
 ### Web application (`apps/web`)
 
-- Next.js App Router application, currently the starter page.
-- Configured for the React Compiler, Turbopack, Tailwind CSS 4, and Next.js
-  partial prefetching.
-- Reads the API base URL from `API_URL`.
+- Next.js App Router dashboard built with shadcn/ui primitives, Tailwind CSS 4
+  and Recharts. Cache Components (`cacheComponents`), Partial Prefetching and
+  the React Compiler are enabled.
+- Pages:
+  - `/` — latest rate per currency with its movement against the previous
+    publication, a client-side currency filter and a converter card. Data is
+    fetched in an async Server Component inside `<Suspense>`, so the shell is
+    prerendered and the data streams at request time.
+  - `/currencies/[code]` — full history for one currency: range tabs
+    (1M/6M/1Y/5Y/All), range low/high/average cards, and a Recharts area chart
+    fed by the bucketed `series` endpoint. `generateMetadata` sets the page
+    title from the route param.
+- Reads the API base URL from `API_URL` (server-side only) through
+  `src/lib/api.ts`. Response types come from `packages/types`.
+- Route-level `loading.tsx`, `error.tsx` and `not-found.tsx` cover the loading,
+  API-down and unknown-currency states.
+
+> Unknown currency codes render the `not-found.tsx` content, but because the
+> lookup happens inside a streamed `<Suspense>` boundary the HTTP status stays
+> `200`. The API itself returns a real `404`.
 
 ### Database
 
@@ -202,7 +218,7 @@ The archive contains 5-decimal quotations for some currencies (`KWD`, `MRO`,
 | Bank of Algeria scraper | ✅ Fetch + parse with fixture tests                            |
 | Historical archive      | ✅ 112,114 rates imported (2000–2026), idempotent import       |
 | Read endpoints          | ✅ `latest`, per-currency history, bucketed series             |
-| Web dashboard           | ❌ Not implemented (default Next.js starter page)             |
+| Web dashboard           | ✅ Latest rates, converter, currency history charts           |
 | Shared types            | ✅ API response contracts used by the API and the web app      |
 
 ---
@@ -320,10 +336,12 @@ Algeria-Exchange-Rate-Monitor/
 │   │   ├── drizzle.config.ts
 │   │   └── package.json
 │   └── web/                      # Next.js dashboard
-│       ├── src/app/
+│       ├── src/app/              # Pages: latest rates, /currencies/[code]
+│       ├── src/components/       # shadcn/ui primitives + feature components
+│       ├── src/lib/              # API client, formatting, currency metadata
 │       └── package.json
 ├── packages/
-│   └── types/                    # Shared types (placeholder)
+│   └── types/                    # Shared API response contracts
 ├── docker-compose.yml            # PostgreSQL service
 ├── turbo.json                    # Task pipeline
 ├── pnpm-workspace.yaml
@@ -433,10 +451,10 @@ Individual app commands live in `apps/api/package.json` and
    PDF if distinct values are required.
 2. **External scheduling (optional)** — call the protected ingest endpoint from
    an external scheduler using `CRON_SECRET` instead of the built-in daily job.
-3. **Dashboard** — latest-rates table, currency selector, historical line charts,
-   date picker.
-4. **Tests** — ingestion idempotency and API e2e tests on top of the parser
-   fixture tests.
+3. **Date picker** — let the dashboard query an explicit custom date range
+   instead of the fixed 1M/6M/1Y/5Y/All tabs.
+4. **Tests** — ingestion idempotency, API e2e tests and dashboard component tests
+   on top of the existing parser and service specs.
 5. **Operations** — Dockerfile(s), CI (lint, typecheck, tests, build), deployment
    notes.
 
