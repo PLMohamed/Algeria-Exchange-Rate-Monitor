@@ -9,8 +9,8 @@ import {
   Min,
 } from 'class-validator';
 
-const CURRENCY_REGEX = /^[A-Za-z]{3}$/;
-const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+export const CURRENCY_REGEX = /^[A-Za-z]{3}$/;
+export const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 
 export class GetRatesQueryDto {
   @ApiPropertyOptional({

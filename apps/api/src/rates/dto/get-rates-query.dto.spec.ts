@@ -42,13 +42,13 @@ describe('GetRatesQueryDto', () => {
   });
 
   it('rejects an invalid calendar date', async () => {
-    const { errors } = await validateQuery({ date: '2026-02-31' });
+    const { errors } = await validateQuery({ from: '2026-02-31' });
 
     expect(errors).toHaveLength(1);
   });
 
   it('rejects a date that is not in YYYY-MM-DD format', async () => {
-    const { errors } = await validateQuery({ date: '30/10/2026' });
+    const { errors } = await validateQuery({ to: '30/10/2026' });
 
     expect(errors).toHaveLength(1);
   });

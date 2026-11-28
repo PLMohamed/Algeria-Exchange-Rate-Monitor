@@ -124,7 +124,7 @@ The repository is a **Turborepo** monorepo managed with **pnpm** workspaces.
 | API       | NestJS 12, TypeScript, Drizzle ORM, PostgreSQL, Swagger          |
 | Web       | Next.js 16 (App Router), React 19, Tailwind CSS 4, TypeScript     |
 | Database  | PostgreSQL 13 (Docker Compose), Drizzle migrations                |
-| Shared    | `packages/types` (reserved for shared TypeScript types)           |
+| Shared    | `packages/types` (shared API response types)                      |
 
 ### API application (`apps/api`)
 
@@ -147,10 +147,26 @@ The repository is a **Turborepo** monorepo managed with **pnpm** workspaces.
 
 ### Web application (`apps/web`)
 
-- Next.js App Router application, currently the starter page.
-- Configured for the React Compiler, Turbopack, Tailwind CSS 4, and Next.js
-  partial prefetching.
-- Reads the API base URL from `API_URL`.
+- Next.js App Router dashboard built with shadcn/ui primitives, Tailwind CSS 4
+  and Recharts. Cache Components (`cacheComponents`), Partial Prefetching and
+  the React Compiler are enabled.
+- Pages:
+  - `/` — latest rate per currency with its movement against the previous
+    publication, a client-side currency filter and a converter card. Data is
+    fetched in an async Server Component inside `<Suspense>`, so the shell is
+    prerendered and the data streams at request time.
+  - `/currencies/[code]` — full history for one currency: range tabs
+    (1M/6M/1Y/5Y/All), range low/high/average cards, and a Recharts area chart
+    fed by the bucketed `series` endpoint. `generateMetadata` sets the page
+    title from the route param.
+- Reads the API base URL from `API_URL` (server-side only) through
+  `src/lib/api.ts`. Response types come from `packages/types`.
+- Route-level `loading.tsx`, `error.tsx` and `not-found.tsx` cover the loading,
+  API-down and unknown-currency states.
+
+> Unknown currency codes render the `not-found.tsx` content, but because the
+> lookup happens inside a streamed `<Suspense>` boundary the HTTP status stays
+> `200`. The API itself returns a real `404`.
 
 ### Database
 
@@ -201,8 +217,9 @@ The archive contains 5-decimal quotations for some currencies (`KWD`, `MRO`,
 | Scheduled ingestion     | ✅ Daily at 10:00 `Africa/Algiers`, protected manual endpoint  |
 | Bank of Algeria scraper | ✅ Fetch + parse with fixture tests                            |
 | Historical archive      | ✅ 112,114 rates imported (2000–2026), idempotent import       |
-| Web dashboard           | ❌ Not implemented (default Next.js starter page)             |
-| Shared types            | ❌ Placeholder only (`packages/types`)                        |
+| Read endpoints          | ✅ `latest`, per-currency history, bucketed series             |
+| Web dashboard           | ✅ Latest rates, converter, currency history charts           |
+| Shared types            | ✅ API response contracts used by the API and the web app      |
 
 ---
 
@@ -245,9 +262,10 @@ The API is versioned under `/api/v1`.
 | `POST` | `/api/v1/rates/ingest`        | Implemented | Fetch the Bank of Algeria page and store every published date     |
 | `POST` | `/api/v1/rates/import-archive`| Implemented | Import the historical CSV archive (protected by `CRON_SECRET`)     |
 | `GET`  | `/api/v1/currencies`          | Implemented | Supported currency codes                                          |
-| `GET`  | `/api/v1/rates`               | Implemented | Rates, filterable by `currency`, `date`, or `from`/`to` + pagination |
-| `GET`  | `/api/v1/rates/latest`        | Planned     | Most recent rates for every currency                              |
-| `GET`  | `/api/v1/rates/:currency`     | Planned     | History for one currency                                          |
+| `GET`  | `/api/v1/rates`               | Implemented | Rates, filterable by `currency` and `from`/`to` + pagination       |
+| `GET`  | `/api/v1/rates/latest`        | Implemented | Latest publication per currency, with its daily movement          |
+| `GET`  | `/api/v1/rates/:currency`     | Implemented | Paginated history for one currency                                |
+| `GET`  | `/api/v1/rates/:currency/series` | Implemented | Bucketed history for charts (day/week/month)                   |
 | `GET`  | `/api/v1/health`              | Planned     | Service health (optional)                                         |
 
 Ingestion returns `{ "fetched": number, "inserted": number }` and is safe to
@@ -257,8 +275,8 @@ missing earlier dates are backfilled.
 
 ### Reading rates
 
-`GET /api/v1/rates` accepts `currency`, `date`, `from`, `to`, `page` (default 1),
-and `limit` (default 100, max 500). `date` cannot be combined with `from`/`to`:
+`GET /api/v1/rates` accepts `currency`, `from`, `to`, `page` (default 1), and
+`limit` (default 100, max 500), and returns the newest dates first:
 
 ```bash
 curl "http://localhost:3001/api/v1/rates?currency=USD&from=2026-10-01&to=2026-10-31&page=1&limit=50"
@@ -270,6 +288,22 @@ curl "http://localhost:3001/api/v1/rates?currency=USD&from=2026-10-01&to=2026-10
   "meta": { "page": 1, "limit": 50, "total": 1, "totalPages": 1 }
 }
 ```
+
+- `GET /api/v1/rates/latest` resolves the newest publication date in the
+  database and returns one row per currency with `previousRate`, `change` and
+  `changePercent` computed against the **previous publication** (rates are not
+  published on weekends and holidays). `meta.date` / `meta.previousDate` carry
+  the two dates used.
+- `GET /api/v1/rates/:currency` is the same envelope as `/rates` with the
+  currency taken from the path; unknown codes return `404`.
+- `GET /api/v1/rates/:currency/series` returns `{ date, rate }` buckets for
+  charts. `interval` is `auto` (default), `day`, `week` or `month`; `auto`
+  picks the finest interval that fits the range, and a single request is capped
+  at 2000 buckets.
+
+Rates are always decimal strings: `rate` is **DZD per one unit** of the foreign
+currency (except `JPY`, quoted per 100 yen), and `series` buckets hold the
+average rate of their bucket.
 
 Interactive documentation: **`http://localhost:3001/api/docs`**.
 
@@ -302,10 +336,12 @@ Algeria-Exchange-Rate-Monitor/
 │   │   ├── drizzle.config.ts
 │   │   └── package.json
 │   └── web/                      # Next.js dashboard
-│       ├── src/app/
+│       ├── src/app/              # Pages: latest rates, /currencies/[code]
+│       ├── src/components/       # shadcn/ui primitives + feature components
+│       ├── src/lib/              # API client, formatting, currency metadata
 │       └── package.json
 ├── packages/
-│   └── types/                    # Shared types (placeholder)
+│   └── types/                    # Shared API response contracts
 ├── docker-compose.yml            # PostgreSQL service
 ├── turbo.json                    # Task pipeline
 ├── pnpm-workspace.yaml
@@ -415,13 +451,11 @@ Individual app commands live in `apps/api/package.json` and
    PDF if distinct values are required.
 2. **External scheduling (optional)** — call the protected ingest endpoint from
    an external scheduler using `CRON_SECRET` instead of the built-in daily job.
-3. **Read endpoints** — implement the planned GET endpoints with validation and
-   pagination.
-4. **Dashboard** — latest-rates table, currency selector, historical line charts,
-   date picker.
-5. **Tests** — ingestion idempotency and API e2e tests on top of the parser
-   fixture tests.
-6. **Operations** — Dockerfile(s), CI (lint, typecheck, tests, build), deployment
+3. **Date picker** — let the dashboard query an explicit custom date range
+   instead of the fixed 1M/6M/1Y/5Y/All tabs.
+4. **Tests** — ingestion idempotency, API e2e tests and dashboard component tests
+   on top of the existing parser and service specs.
+5. **Operations** — Dockerfile(s), CI (lint, typecheck, tests, build), deployment
    notes.
 
 ---
@@ -443,5 +477,5 @@ Individual app commands live in `apps/api/package.json` and
   requires the PDF. The current schema stores only the single daily quotation.
 - **`SDR`** is not a traded currency but the IMF Special Drawing Rights unit; it
   is still published and should be treated like any other code.
-- **Numeric precision.** Amounts are stored as `numeric(12,4)`; avoid floating
+- **Numeric precision.** Amounts are stored as `numeric(12,6)`; avoid floating
   point math when converting or aggregating.

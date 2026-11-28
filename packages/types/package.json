@@ -1,0 +1,19 @@
+{
+  "name": "@aer/types",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Shared API response types for the Algeria Exchange Rate Monitor",
+  "type": "module",
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    }
+  },
+  "files": [
+    "index.js",
+    "index.d.ts"
+  ]
+}
